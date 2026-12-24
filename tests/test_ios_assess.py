@@ -133,5 +133,61 @@ class TestFixturesAndDemo(unittest.TestCase):
                                len(data["hardened_Info.plist"]["findings"]))
 
 
+class TestBinaryAndUndecodablePlist(unittest.TestCase):
+    def _run_cli(self, path, report_dir):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+        buf = io.StringIO()
+        with mock.patch("sys.argv", ["ios_assess.py", "-p", path, "--json",
+                                     "--report-dir", report_dir]):
+            with redirect_stdout(buf):
+                rc = mo5.main()
+        return rc, buf.getvalue()
+
+    def test_binary_plist_is_assessed_via_cli(self):
+        import plistlib
+        data = {
+            "CFBundleIdentifier": "com.example.binapp",
+            "CFBundleShortVersionString": "1.0",
+            "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
+            "keychain-access-groups": ["*"],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "Info.plist")
+            with open(path, "wb") as f:
+                plistlib.dump(data, f, fmt=plistlib.FMT_BINARY)
+            report_dir = os.path.join(tmp, "reports")
+            rc, out = self._run_cli(path, report_dir)
+            self.assertEqual(rc, 0)
+            self.assertNotIn("Traceback", out)
+            with open(os.path.join(report_dir, "mo5_report.json")) as f:
+                report = json.load(f)
+            self.assertEqual(report["bundle_id"], "com.example.binapp")
+            self.assertTrue(any("ArbitraryLoads" in x["detail"] for x in report["findings"]))
+
+    def test_binary_plist_class_direct(self):
+        import plistlib
+        raw = plistlib.dumps({"CFBundleIdentifier": "com.example.bin"}, fmt=plistlib.FMT_BINARY)
+        a = IOSAppAssessor(plist_bytes=raw)
+        self.assertTrue(a.parse_plist())
+        self.assertEqual(a.plist_data["CFBundleIdentifier"], "com.example.bin")
+
+    def test_undecodable_plist_exits_2_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "Info.plist")
+            with open(path, "wb") as f:
+                f.write(b"\xff\xfe\x00\x01not a plist")
+            rc, out = self._run_cli(path, os.path.join(tmp, "reports"))
+            self.assertEqual(rc, 2)
+            self.assertIn("Could not decode plist", out)
+            self.assertNotIn("Traceback", out)
+
+    def test_corrupt_binary_plist_records_parse_error(self):
+        a = IOSAppAssessor(plist_bytes=b"bplist00\x00\x01garbage")
+        self.assertFalse(a.parse_plist())
+        self.assertTrue(any(f["category"] == "parse_error" for f in a.findings))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ WARNING: Educational use only. Only assess apps you own or are authorized to aud
 import argparse
 import json
 import os
+import plistlib
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -143,8 +144,9 @@ PRIVACY_KEYS = [
 
 
 class IOSAppAssessor:
-    def __init__(self, plist_text=None):
-        self.plist_text = plist_text or SAMPLE_PLIST
+    def __init__(self, plist_text=None, plist_bytes=None):
+        self.plist_bytes = plist_bytes
+        self.plist_text = plist_text or ("" if plist_bytes is not None else SAMPLE_PLIST)
         self.findings = []
         self.plist_data = {}
 
@@ -154,7 +156,10 @@ class IOSAppAssessor:
         print("=" * 60)
 
         try:
-            self.plist_data = self._parse_plist_xml(self.plist_text)
+            if self.plist_bytes is not None:
+                self.plist_data = self._parse_plist_binary(self.plist_bytes)
+            else:
+                self.plist_data = self._parse_plist_xml(self.plist_text)
             bundle_id = self.plist_data.get("CFBundleIdentifier", "unknown")
             version = self.plist_data.get("CFBundleShortVersionString", "unknown")
             print(f"  Bundle ID: {bundle_id}")
@@ -180,6 +185,12 @@ class IOSAppAssessor:
                 result[key] = self._extract_value(value_elem)
             i += 2
         return result
+
+    def _parse_plist_binary(self, raw):
+        data = plistlib.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("plist root is not a dict")
+        return data
 
     def _extract_value(self, elem):
         tag = elem.tag
@@ -335,7 +346,10 @@ class IOSAppAssessor:
         print("\n" + "=" * 60)
         print("  JAILBREAK DETECTION HINTS")
         print("=" * 60)
-        plist_str = self.plist_text.lower()
+        if self.plist_text:
+            plist_str = self.plist_text.lower()
+        else:
+            plist_str = self.plist_bytes.decode("utf-8", errors="ignore").lower()
 
         indicators = ["skipbackup", "jailbreak", "cydia", "sileo", "frida", "substrate"]
         found = [ind for ind in indicators if ind in plist_str]
@@ -520,14 +534,22 @@ def main():
         return run_demo(args.report_dir)
 
     try:
-        with open(args.plist) as f:
-            plist_text = f.read()
+        with open(args.plist, "rb") as f:
+            raw = f.read()
     except OSError as e:
         print(f"[!] ERROR: Could not read plist: {e}")
         return 2
+    if raw.startswith(b"bplist"):
+        assessor = IOSAppAssessor(plist_bytes=raw)
+    else:
+        try:
+            plist_text = raw.decode("utf-8")
+        except UnicodeDecodeError as e:
+            print(f"[!] ERROR: Could not decode plist as UTF-8: {e}")
+            return 2
+        assessor = IOSAppAssessor(plist_text)
     print(f"Loaded plist from: {args.plist}")
 
-    assessor = IOSAppAssessor(plist_text)
     assessor.run()
 
     if args.json:
