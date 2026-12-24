@@ -181,6 +181,53 @@ class TestBinaryAndUndecodablePlist(unittest.TestCase):
         a.check_jailbreak_detection_hints()
         self.assertFalse(any(f["category"] == "jailbreak" for f in a.findings))
 
+    def test_plist_strings_handles_shared_and_cyclic_containers(self):
+        shared = ["Cydia"]
+        loop = {"name": "ok"}
+        loop["self"] = loop
+        node = {"a": shared, "b": shared, "loop": loop}
+        self.assertEqual(
+            list(mo5.IOSAppAssessor._plist_strings(node)),
+            ["a", "Cydia", "b", "loop", "name", "ok", "self"],
+        )
+
+    def test_cyclic_binary_plist_does_not_crash_cli(self):
+        def obj_ref(i):
+            return bytes([i])
+        key_id = b"\x5f\x10" + bytes([len(b"CFBundleIdentifier")]) + b"CFBundleIdentifier"
+        key_loop = b"\x54" + b"Loop"
+        value_id = b"\x5f\x10\x0f" + b"com.example.cyc"
+        root = b"\xd2" + obj_ref(1) + obj_ref(2) + obj_ref(3) + obj_ref(4)
+        cyc_array = b"\xa1" + obj_ref(4)
+        objects = [root, key_id, key_loop, value_id, cyc_array]
+        data = b"bplist00"
+        offsets = []
+        for obj in objects:
+            offsets.append(len(data))
+            data += obj
+        offset_table_offset = len(data)
+        assert max(offsets) < 256 and offset_table_offset < 256
+        data += bytes(offsets)
+        trailer = (b"\x00" * 6 + bytes([1, 1])
+                   + len(objects).to_bytes(8, "big")
+                   + (0).to_bytes(8, "big")
+                   + offset_table_offset.to_bytes(8, "big"))
+        raw = data + trailer
+        import plistlib
+        parsed = plistlib.loads(raw)
+        self.assertIsInstance(parsed["Loop"][0], list)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "Info.plist")
+            with open(path, "wb") as f:
+                f.write(raw)
+            report_dir = os.path.join(tmp, "reports")
+            rc, out = self._run_cli(path, report_dir)
+            self.assertEqual(rc, 0)
+            self.assertNotIn("Traceback", out)
+            with open(os.path.join(report_dir, "mo5_report.json")) as f:
+                report = json.load(f)
+            self.assertEqual(report["bundle_id"], "com.example.cyc")
+
     def test_undecodable_plist_exits_2_without_traceback(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "Info.plist")

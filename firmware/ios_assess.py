@@ -343,16 +343,24 @@ class IOSAppAssessor:
             print("  [!!] MEDIUM: ITSAppUsesNonExemptEncryption not set — App Store may require compliance docs")
 
     @classmethod
-    def _plist_strings(cls, node):
+    def _plist_strings(cls, node, _seen=None):
         """Yield every key and string value of a parsed plist, whatever its storage encoding."""
+        if _seen is None:
+            _seen = set()
         if isinstance(node, dict):
+            if id(node) in _seen:
+                return
+            _seen.add(id(node))
             for key, value in node.items():
                 if isinstance(key, str):
                     yield key
-                yield from cls._plist_strings(value)
+                yield from cls._plist_strings(value, _seen)
         elif isinstance(node, (list, tuple)):
+            if id(node) in _seen:
+                return
+            _seen.add(id(node))
             for item in node:
-                yield from cls._plist_strings(item)
+                yield from cls._plist_strings(item, _seen)
         elif isinstance(node, str):
             yield node
 
