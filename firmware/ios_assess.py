@@ -342,6 +342,20 @@ class IOSAppAssessor:
                                   "detail": "ITSAppUsesNonExemptEncryption not set — may trigger App Store review"})
             print("  [!!] MEDIUM: ITSAppUsesNonExemptEncryption not set — App Store may require compliance docs")
 
+    @classmethod
+    def _plist_strings(cls, node):
+        """Yield every key and string value of a parsed plist, whatever its storage encoding."""
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(key, str):
+                    yield key
+                yield from cls._plist_strings(value)
+        elif isinstance(node, (list, tuple)):
+            for item in node:
+                yield from cls._plist_strings(item)
+        elif isinstance(node, str):
+            yield node
+
     def check_jailbreak_detection_hints(self):
         print("\n" + "=" * 60)
         print("  JAILBREAK DETECTION HINTS")
@@ -349,7 +363,7 @@ class IOSAppAssessor:
         if self.plist_text:
             plist_str = self.plist_text.lower()
         else:
-            plist_str = self.plist_bytes.decode("utf-8", errors="ignore").lower()
+            plist_str = "\n".join(self._plist_strings(self.plist_data)).lower()
 
         indicators = ["skipbackup", "jailbreak", "cydia", "sileo", "frida", "substrate"]
         found = [ind for ind in indicators if ind in plist_str]

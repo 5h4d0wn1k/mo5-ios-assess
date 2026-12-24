@@ -173,6 +173,14 @@ class TestBinaryAndUndecodablePlist(unittest.TestCase):
         self.assertTrue(a.parse_plist())
         self.assertEqual(a.plist_data["CFBundleIdentifier"], "com.example.bin")
 
+    def test_binary_plist_utf16_string_matches_jailbreak_indicator(self):
+        import plistlib
+        raw = plistlib.dumps({"CFBundleDisplayName": "Cydia D\u00e9mo"}, fmt=plistlib.FMT_BINARY)
+        a = IOSAppAssessor(plist_bytes=raw)
+        self.assertTrue(a.parse_plist())
+        a.check_jailbreak_detection_hints()
+        self.assertFalse(any(f["category"] == "jailbreak" for f in a.findings))
+
     def test_undecodable_plist_exits_2_without_traceback(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "Info.plist")
